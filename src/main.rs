@@ -10,6 +10,7 @@ use crate::arch::x86_64::acpi;
 
 use crate::arch::x86_64::boot;
 use crate::arch::x86_64::idt;
+use crate::arch::x86_64::paging;
 use crate::drivers::serial;
 
 #[unsafe(no_mangle)]
@@ -19,6 +20,7 @@ pub extern "C" fn rust_main(magic: u32, multiboot_info_addr: usize) -> ! {
     println!("[BOOT] booting...");
     idt::init();
     println!("[BOOT] IDT initialized");
+    unsafe { paging::init_4k_paging() };
     boot::init(magic, multiboot_info_addr);
     println!("Hello, world!");
     println!("[BOOT] initialization complete!");
