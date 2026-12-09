@@ -98,18 +98,17 @@ pub fn init(magic: u32, multiboot_info_addr: usize) {
         }
         if tag.tag_type == TAG_TYPE_FRAMEBUFFER {
             fb_tag_ptr = Some((multiboot_info_addr + offset) as *const FramebufferTag);
+        } else if tag.tag_type == TAG_TYPE_RSDP {
+            rsdp_tag_ptr = Some((multiboot_info_addr + offset) as *const AcpiTag);
+        } else if tag.tag_type == TAG_TYPE_MEMMMAP {
+            memmap_tag_ptr = Some((multiboot_info_addr + offset) as *const MemmapTag);
         }
-        // else if tag.tag_type == TAG_TYPE_RSDP {
-        //     rsdp_tag_ptr = Some((multiboot_info_addr + offset) as *const AcpiTag);
-        // } else if tag.tag_type == TAG_TYPE_MEMMMAP {
-        //     memmap_tag_ptr = Some((multiboot_info_addr + offset) as *const MemmapTag);
-        // }
         offset += (tag.size as usize + 7) & !7;
     }
     if let Some(fb_ptr) = fb_tag_ptr {
         let fb = unsafe { &*fb_ptr };
         let fb_len = if fb.pitch != 0 && fb.height != 0 {
-        (fb.pitch as u64) * (fb.height as u64)
+            (fb.pitch as u64) * (fb.height as u64)
         } else {
             (fb.width as u64) * (fb.height as u64) * ((fb.bpp as u64) / 8)
         };

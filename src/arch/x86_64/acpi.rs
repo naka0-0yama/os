@@ -1,3 +1,4 @@
+use crate::arch::x86_64::paging::map_rw_len;
 use crate::println;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -133,6 +134,27 @@ unsafe impl<T: Copy> Sync for SyncUnsafeCell<T> {}
 static SHUTDOWN_READY: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN_INFO: SyncUnsafeCell<Option<AcpiShutdownInfo>> =
     SyncUnsafeCell(UnsafeCell::new(None));
+
+pub unsafe fn read_mapped_unaligned<T: Copy>(addr: u64) -> T {
+    let len = core::mem::size_of::<T>() as u64;
+    unsafe {
+        map_rw_len(addr, len);
+        core::ptr::read_unaligned(addr as *const T)
+    }
+}
+pub unsafe fn read_mapped_table_bytes<'a>(addr: u64) -> Option<(AcpiHeader, &'a [u8])> {
+    let hdr_len = core::mem::size_of::<AcpiHeader>() as u64;
+    unsafe {
+        let hdr: AcpiHeader = read_mapped_unaligned(addr);
+        let total_len = hdr.length as usize;
+        if (total_len as u64) < hdr_len {
+            return None;
+        }
+        map_rw_len(addr, total_len as u64);
+        let slice = core::slice::from_raw_parts(addr as *const u8, total_len);
+        Some((hdr, slice))
+    }
+}
 
 /// XSDTパース時に抽出したシャットダウン情報を登録する
 pub fn register_shutdown_info(info: AcpiShutdownInfo) {
@@ -384,21 +406,27 @@ fn write_pm1_control(reg: ControlReg, slp_typ: u8) {
 }
 
 pub fn parse_xsdt(xsdt_addr: u64) {
-    let header_ptr = xsdt_addr as *const AcpiHeader;
-    let header = unsafe { core::ptr::read_unaligned(header_ptr) };
+    let header_size = core::mem::size_of::<AcpiHeader>();
+    println!("Parsing XSDT at physical address: 0x{:x}", xsdt_addr);
+    let header: AcpiHeader = unsafe { read_mapped_unaligned(xsdt_addr) };
+    let length = header.length as usize;
     if header.signature != *b"XSDT" {
         println!("Invalid XSDT signature");
         return;
     }
-    let length = header.length as usize;
-    let header_size = core::mem::size_of::<AcpiHeader>();
-
+    if length < header_size {
+        println!("Invalid XSDT length: {}", length);
+        return;
+    }
+    unsafe {
+        map_rw_len(xsdt_addr, length as u64);
+    }
     let entry_count = (length - header_size) / 8;
-
-    let pointers_ptr = (xsdt_addr as usize + header_size) as *const u64;
+    let pointers_base = (xsdt_addr as usize + header_size) as u64;
     println!("--- Parsing XSDT (Entries: {}) ---", entry_count);
     for i in 0..entry_count {
-        let table_paddr = unsafe { core::ptr::read_unaligned(pointers_ptr.add(i)) };
+        let entry_addr = pointers_base + (i as u64) * 8;
+        let table_paddr: u64 = unsafe { read_mapped_unaligned(entry_addr) };
 
         // 【重要】4GB以上（0x100000000以上）または 0 のアドレスは現在のページング外なのでスキップする
         if table_paddr == 0 || table_paddr >= 0x1_0000_0000 {
@@ -408,25 +436,21 @@ pub fn parse_xsdt(xsdt_addr: u64) {
             );
             continue;
         }
-
-        let table_header_ptr = table_paddr as *const AcpiHeader;
-        let table_header = unsafe { core::ptr::read_unaligned(table_header_ptr) };
-        let sig = table_header.signature;
-
-        let sig_str = core::str::from_utf8(&sig).unwrap_or("????");
+        let table_header: AcpiHeader = unsafe { read_mapped_unaligned(table_paddr) };
+        let table_sig = table_header.signature;
+        let sig_str = core::str::from_utf8(&table_sig).unwrap_or("????");
         println!(
             "  [{}] Table Signature: {}, Address: 0x{:x}",
             i, sig_str, table_paddr
         );
 
-        if sig == *b"FACP" {
+        if table_sig == *b"FACP" {
             println!("  [{}] Found FADT at address: 0x{:x}", i, table_paddr);
-            let facp_ptr = table_paddr as *const FADT;
-            let facp = unsafe { core::ptr::read_unaligned(facp_ptr) };
+            let facp = unsafe { read_mapped_unaligned(table_paddr) };
             let dsdt_paddr = get_dsdt_paddr(&facp);
             println!("  [{}] DSDT Physical Address: 0x{:x}", i, dsdt_paddr);
 
-            if let Some(dsdt_bytes) = unsafe { read_dsdt_bytes(dsdt_paddr) } {
+            if let Some((_dsdt_hdr, dsdt_bytes)) = unsafe { read_mapped_table_bytes(dsdt_paddr) } {
                 if let Some(s5) = find_s5_value(dsdt_bytes) {
                     println!(
                         "  [{}] Found _S5_ values: SLP_TYPa = {}, SLP_TYPb = {}",

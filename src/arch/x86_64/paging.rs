@@ -28,7 +28,7 @@ impl PageTableEntry {
         self.0 == 0
     }
     pub const fn is_present(&self) -> bool {
-        (self.0 &flags::PRESENT) != 0
+        (self.0 & flags::PRESENT) != 0
     }
     pub const fn flags(&self) -> u64 {
         self.0 & !PHYS_ADDR_MASK
@@ -39,7 +39,11 @@ impl PageTableEntry {
     }
 
     pub fn set(&mut self, phys_addr: u64, entry_flags: u64) {
-        assert_eq!(phys_addr & !PHYS_ADDR_MASK, 0, "physical address must be 4KB aligned");
+        assert_eq!(
+            phys_addr & !PHYS_ADDR_MASK,
+            0,
+            "physical address must be 4KB aligned"
+        );
         self.0 = (phys_addr & PHYS_ADDR_MASK) | (entry_flags & !flags::HUGE_PAGE);
     }
 
@@ -87,7 +91,6 @@ impl PageIndices {
     }
 }
 
-
 #[repr(align(4096))]
 struct TablePool {
     frames: [PageTable; TABLE_POOL_FRAMES],
@@ -121,13 +124,7 @@ unsafe fn next_or_create_table(entry: &mut PageTableEntry, child_flags: u64) -> 
     }
 }
 
-
-pub unsafe fn map_4k(
-    pml4: &mut PageTable,
-    virt_addr: u64,
-    phys_addr: u64,
-    page_flags: u64,
-) {
+pub unsafe fn map_4k(pml4: &mut PageTable, virt_addr: u64, phys_addr: u64, page_flags: u64) {
     assert_eq!(virt_addr & 0xfff, 0, "virt_addr must be 4KB aligned");
     assert_eq!(phys_addr & 0xfff, 0, "phys_addr must be 4KB aligned");
 
@@ -142,7 +139,11 @@ pub unsafe fn map_4k(
 }
 
 pub unsafe fn switch_cr3(pml4_phys: u64) {
-    assert_eq!(pml4_phys & !PHYS_ADDR_MASK, 0, "CR3 address must be 4KB aligned");
+    assert_eq!(
+        pml4_phys & !PHYS_ADDR_MASK,
+        0,
+        "CR3 address must be 4KB aligned"
+    );
     core::arch::asm!(
         "mov cr3, {}",
         in(reg) pml4_phys,
@@ -168,12 +169,7 @@ pub unsafe fn init_4k_paging() {
     }
 }
 
-pub unsafe fn map_range_4k(
-    pml4: &mut PageTable,
-    start_addr: u64,
-    end_addr: u64,
-    page_flags: u64,
-) {
+pub unsafe fn map_range_4k(pml4: &mut PageTable, start_addr: u64, end_addr: u64, page_flags: u64) {
     let start = start_addr & !0xfff;
     let end = (end_addr + 0xfff) & !0xfff;
 
@@ -192,6 +188,6 @@ pub unsafe fn map_rw_len(start_addr: u64, len: u64) {
     unsafe {
         let pml4_ptr = core::ptr::addr_of!(CURRENT_PML4).read();
         assert!(!pml4_ptr.is_null(), "CURRENT_PML4 is not initialized");
-        map_range_4k(&mut *pml4_ptr,start_addr, end_addr, page_flags);
+        map_range_4k(&mut *pml4_ptr, start_addr, end_addr, page_flags);
     }
 }
